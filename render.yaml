@@ -21,5 +21,9 @@ services:
         sync: false
       - key: SOCIAL_KEY
         sync: false
+      - key: WEB_URL
+        value: https://awrpmqzwtp.ap-south-1.awsapprunner.com/api/marketing/leads
+      - key: WEB_KEY
+        sync: false
       - key: ACCESS_TOKEN      # required: without it anyone with the link can read your leads
         generateValue: true

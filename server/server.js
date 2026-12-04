@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { timingSafeEqual } from 'node:crypto';
 import { Source } from './sources.js';
+import { WebSource } from './websource.js';
 import { buildAll } from './engine/index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -16,7 +17,7 @@ const TOKEN = env.ACCESS_TOKEN || '', ORIGIN = env.ALLOWED_ORIGIN || '';
 const HTML = path.resolve(here, '..', 'marketing-terminal.html');
 const cacheDir = path.join(here, '.cache');
 
-const defs = [['crm', 'Lead Desk CRM', 'CRM_URL', 'CRM_KEY'], ['seo', 'SEO dashboard', 'SEO_URL', 'SEO_KEY'], ['soc', 'Socials dashboard', 'SOCIAL_URL', 'SOCIAL_KEY']];
+const defs = [['crm', 'Lead Desk CRM', 'CRM_URL', 'CRM_KEY'], ['seo', 'SEO dashboard', 'SEO_URL', 'SEO_KEY'], ['soc', 'Socials dashboard', 'SOCIAL_URL', 'SOCIAL_KEY'], ['web', 'Website enquiries', 'WEB_URL', 'WEB_KEY']];
 // Only the collections the rules engine reads are downloaded and cached (the rest of each API, e.g. user lists, is never stored here).
 const KEEP = {
   crm: ['leads', 'prospects', 'events', 'brevoEmails', 'exchangeRates'],
@@ -26,7 +27,7 @@ const KEEP = {
 const sources = {};
 for (const [id, label, u, k] of defs) {
   if (!env[u] || !env[k]) { console.warn(`! ${id}: ${u} / ${k} not set in .env, this source will be unavailable`); continue; }
-  sources[id] = new Source({ id, label, url: env[u], key: env[k], cacheDir, keep: new Set(KEEP[id]) });
+  sources[id] = id === 'web' ? new WebSource({ id, label, url: env[u], key: env[k], cacheDir }) : new Source({ id, label, url: env[u], key: env[k], cacheDir, keep: new Set(KEEP[id]) });
 }
 
 let state = null, building = false, lastManual = 0;

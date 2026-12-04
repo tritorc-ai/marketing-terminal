@@ -5,6 +5,7 @@ export const CFG = {
   minBase: 20,             // do not claim a % change when the earlier period had fewer than this
   qualGrades: ['a', 'b'],  // ABC Lead Qualification values that count as "qualified"
   respondAfterDays: 3,     // lead still at Feedback Pending/blank after this many days = needs response
+  webWaitMaxDays: 30,      // website enquiries: reply tracking is empty on most older leads, so only the last 30 days can honestly be called unanswered
   staleLeadMaxDays: 180,   // older than this = treat as dead weight, not "urgent"
   staleQuoteMinDays: 14,   // open quote older than this needs a follow-up
   openQuoteMaxDays: 180,   // open quote older than this is no longer counted as live pipeline
