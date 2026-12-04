@@ -1,6 +1,6 @@
 {
   "rewrites": [
     { "source": "/", "destination": "/marketing-terminal.html" },
-    { "source": "/api/:path*", "destination": "https://REPLACE-WITH-YOUR-RENDER-URL.onrender.com/api/:path*" }
+    { "source": "/api/:path*", "destination": "https://marketing-terminal.onrender.com/api/:path*" }
   ]
 }
