@@ -2,7 +2,7 @@ services:
   - type: web
     name: marketing-terminal
     runtime: node
-    plan: starter            # a persistent process is needed (refreshes every 10 min); free tier sleeps
+    plan: free               # free sleeps after 15 min idle (first load is slow); change to starter for always-on
     buildCommand: echo "no build"
     startCommand: node server/server.js
     healthCheckPath: /api/health
