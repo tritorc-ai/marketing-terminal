@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: marketing-terminal
+    runtime: node
+    plan: starter            # a persistent process is needed (refreshes every 10 min); free tier sleeps
+    buildCommand: echo "no build"
+    startCommand: node server/server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: CRM_URL
+        sync: false
+      - key: CRM_KEY
+        sync: false
+      - key: SEO_URL
+        sync: false
+      - key: SEO_KEY
+        sync: false
+      - key: SOCIAL_URL
+        sync: false
+      - key: SOCIAL_KEY
+        sync: false
+      - key: ACCESS_TOKEN      # required: without it anyone with the link can read your leads
+        generateValue: true

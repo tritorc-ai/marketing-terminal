@@ -1,0 +1,4 @@
+server/.env
+server/.cache/
+.env.md
+.env.txt

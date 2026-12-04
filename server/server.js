@@ -1,0 +1,71 @@
+// Marketing Terminal server. Holds the API keys, pulls the three dashboards, runs the local rules engine, serves the page + JSON.
+// Zero dependencies. Run: node --env-file=.env server.js
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { timingSafeEqual } from 'node:crypto';
+import { Source } from './sources.js';
+import { buildAll } from './engine/index.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const env = process.env;
+const PORT = Number(env.PORT) || 8787, HOST = env.HOST || '127.0.0.1';
+const REFRESH_MS = Math.max(1, Number(env.REFRESH_MINUTES) || 10) * 60_000;
+const TOKEN = env.ACCESS_TOKEN || '', ORIGIN = env.ALLOWED_ORIGIN || '';
+const HTML = path.resolve(here, '..', 'marketing-terminal.html');
+const cacheDir = path.join(here, '.cache');
+
+const defs = [['crm', 'Lead Desk CRM', 'CRM_URL', 'CRM_KEY'], ['seo', 'SEO dashboard', 'SEO_URL', 'SEO_KEY'], ['soc', 'Socials dashboard', 'SOCIAL_URL', 'SOCIAL_KEY']];
+// Only the collections the rules engine reads are downloaded and cached (the rest of each API, e.g. user lists, is never stored here).
+const KEEP = {
+  crm: ['leads', 'prospects', 'events', 'brevoEmails', 'exchangeRates'],
+  seo: ['gsc_daily', 'ga4_daily', 'queries', 'pages', 'page_audits', 'issues', 'paid_rows', 'uptime_daily', 'audit_runs', 'sites', 'cwv_field'],
+  soc: ['posts', 'followers', 'targets', 'website_daily', 'brevo_campaigns', 'brevo_account', 'accounts'],
+};
+const sources = {};
+for (const [id, label, u, k] of defs) {
+  if (!env[u] || !env[k]) { console.warn(`! ${id}: ${u} / ${k} not set in .env, this source will be unavailable`); continue; }
+  sources[id] = new Source({ id, label, url: env[u], key: env[k], cacheDir, keep: new Set(KEEP[id]) });
+}
+
+let state = null, building = false, lastManual = 0;
+function rebuild() {
+  const data = Object.fromEntries(defs.map(([id]) => [id, sources[id]?.data ?? null]));
+  const status = Object.fromEntries(defs.map(([id]) => [id, sources[id]?.status() ?? { ok: false, stale: false, rows: 0, err: 'not configured' }]));
+  try { state = buildAll(data, { sourceStatus: status }); }
+  catch (e) { console.error('engine failure:', e.message); if (!state) state = { generatedAt: new Date().toISOString(), order: [], tabs: {}, lists: {}, listCounts: {}, sources: status, diag: { errors: [e.message] } }; else state.diag = { ...state.diag, errors: [...(state.diag?.errors ?? []), e.message] }; }
+}
+async function refreshAll() {
+  if (building) return; building = true;
+  try { await Promise.all(Object.values(sources).map(s => s.refresh())); rebuild(); }
+  finally { building = false; }
+  const s = Object.entries(state?.sources ?? {}).map(([k, v]) => `${k}:${v.ok ? (v.stale ? 'STALE' : 'ok') : 'DOWN'}${v.err ? ` (${v.err})` : ''}`).join('  ');
+  console.log(new Date().toISOString().slice(11, 19), 'refreshed', s, state?.diag?.errors?.length ? `engine errors: ${state.diag.errors.join('; ')}` : '');
+}
+
+const json = (res, code, body, extra = {}) => { const b = JSON.stringify(body); res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...extra }); res.end(b); };
+const authed = req => { if (!TOKEN) return true; const t = String(req.headers['x-terminal-token'] ?? ''); const a = Buffer.from(t), b = Buffer.from(TOKEN); return a.length === b.length && timingSafeEqual(a, b); };
+
+http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://x'); const p = url.pathname;
+    const cors = ORIGIN ? { 'access-control-allow-origin': ORIGIN, 'access-control-allow-headers': 'x-terminal-token', vary: 'Origin' } : {};
+    if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
+    if (req.method === 'GET' && (p === '/' || p === '/index.html')) { const h = await fs.readFile(HTML); res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' }); return res.end(h); }
+    if (!p.startsWith('/api/')) return json(res, 404, { error: 'not found' });
+    if (p === '/api/health') return json(res, 200, { ok: true, generatedAt: state?.generatedAt ?? null }, cors);
+    if (!authed(req)) return json(res, 401, { error: 'access token required' }, cors);
+    if (req.method === 'GET' && p === '/api/state') { if (!state) return json(res, 503, { error: 'still loading, retry in a few seconds' }, cors); const { lists, ...rest } = state; return json(res, 200, rest, cors); }
+    if (req.method === 'GET' && p.startsWith('/api/lists/')) { const l = state?.lists?.[decodeURIComponent(p.slice(11))]; return l ? json(res, 200, l, cors) : json(res, 404, { error: 'unknown list' }, cors); }
+    if (req.method === 'POST' && p === '/api/refresh') { if (Date.now() - lastManual < 30_000) return json(res, 429, { error: 'refreshed moments ago, wait 30 seconds' }, cors); lastManual = Date.now(); await refreshAll(); const { lists, ...rest } = state; return json(res, 200, rest, cors); }
+    return json(res, 404, { error: 'not found' }, cors);
+  } catch (e) { console.error('request error:', e.message); json(res, 500, { error: 'server error' }); }
+}).listen(PORT, HOST, async () => {
+  console.log(`Marketing Terminal on http://${HOST}:${PORT}  (refresh every ${REFRESH_MS / 60000} min${TOKEN ? ', access token required' : ''})`);
+  await Promise.all(Object.values(sources).map(s => s.loadCache()));
+  rebuild();                       // instantly serve the last good copy if there is one
+  await refreshAll();              // then get fresh data
+  setInterval(refreshAll, REFRESH_MS).unref?.();
+});
+process.on('unhandledRejection', e => console.error('unhandled:', e?.message ?? e));
