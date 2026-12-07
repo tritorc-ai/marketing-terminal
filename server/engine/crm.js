@@ -1,5 +1,5 @@
 // CRM engine: leads (Lead handling), prospects (Outreach / ABM), events. Pure functions, no I/O.
-import { CFG } from '../config.js';
+import { CFG, periodText } from '../config.js';
 import { Findings, makeTab } from './findings.js';
 import { dayOf, dayKey, num, n0, norm, truthy, esc, int, pl, inr, pct, dec, delta, pchg, median, ratio, sValue, sCount, inWin, split, groupBy, rowsOf, sum } from '../util.js';
 
@@ -45,7 +45,7 @@ export function dedupe(rows, idf) {
 }
 
 export function buildLeads(data, ctx) {
-  const { today, fx } = ctx, F = new Findings('led'), diag = {};
+  const { today, fx } = ctx, end = ctx.end ?? today, F = new Findings('led'), diag = {};
   const raw = dedupe(rowsOf(data, 'leads'), r => r.id ?? r['Lead No']);
   const L = raw.map(r => parseLead(r, fx));
   diag.leads = L.length; diag.leadsBadDate = L.filter(l => l.day == null).length;
@@ -56,10 +56,10 @@ export function buildLeads(data, ctx) {
   const cols = ['Lead No', 'Company', 'Source', 'Received', 'Days waiting', 'Salesperson', 'Lead type'];
 
   // ---- KPIs ----
-  const { cur: c30, prev: p30 } = split(valid, l => l.day, today, W);
+  const { cur: c30, prev: p30 } = split(valid, l => l.day, end, W);
   const qual = a => a.filter(l => CFG.qualGrades.includes(l.grade));
   const quotesIn = (end) => valid.filter(l => l.qSent != null && inWin(l.qSent, end, W));
-  const q30 = quotesIn(today), qp30 = quotesIn(today - W);
+  const q30 = quotesIn(end), qp30 = quotesIn(end - W);
   // quote -> order: cohort of quotes by sent date (fallback: lead date) over 12 months, vs the 12 months before
   const cohortDay = l => l.qSent ?? l.day;
   const cohort = (end) => valid.filter(l => l.hasQuote && inWin(cohortDay(l), end, CFG.q2oWindowDays));
@@ -67,11 +67,11 @@ export function buildLeads(data, ctx) {
   const q2o = ratio(co.filter(l => l.won).length, co.length), q2op = ratio(cop.filter(l => l.won).length, cop.length);
   const openQ = valid.filter(l => l.disp === 'quotation sent' && today - cohortDay(l) <= CFG.openQuoteMaxDays);
   const openVal = sum(openQ, l => l.q), unpriced = openQ.filter(l => !l.q).length;
-  const wonWin = valid.filter(l => l.won && l.book != null && inWin(l.book, today, W)), wonPrev = valid.filter(l => l.won && l.book != null && inWin(l.book, today - W, W));
+  const wonWin = valid.filter(l => l.won && l.book != null && inWin(l.book, end, W)), wonPrev = valid.filter(l => l.won && l.book != null && inWin(l.book, end - W, W));
   const revWin = sum(wonWin, l => l.rev), revPrev = sum(wonPrev, l => l.rev);
 
   const k = [
-    [`Leads (last ${W} days)`, int(c30.length), ...delta(c30.length, p30.length, { minBase: CFG.minBase })],
+    [`Leads (${periodText()})`, int(c30.length), ...delta(c30.length, p30.length, { minBase: CFG.minBase })],
     ['Qualified (A or B)', int(qual(c30).length), ...delta(qual(c30).length, qual(p30).length, { minBase: CFG.minBase })],
     ['Quotes sent', int(q30.length), ...delta(q30.length, qp30.length, { minBase: CFG.minBase })],
     ['Quote to order (12 mo)', q2o == null ? '–' : pct(q2o, 1), ...(q2o != null && q2op != null ? delta(q2o, q2op, { points: true }) : ['', 1])],
@@ -163,7 +163,7 @@ export function buildLeads(data, ctx) {
   const byMedium = {};
   for (const l of valid) {
     const m = (byMedium[l.medium] ??= { leads: 0, qual: 0, revWon: 0 });
-    if (inWin(l.day, today, W)) { m.leads++; if (CFG.qualGrades.includes(l.grade)) m.qual++; }
+    if (inWin(l.day, end, W)) { m.leads++; if (CFG.qualGrades.includes(l.grade)) m.qual++; }
     if (l.won && l.rev && l.book != null && inWin(l.book, today, 365)) m.revWon += l.rev;
   }
   const summary = { leads: [c30.length, p30.length], qualified: [qual(c30).length, qual(p30).length], quotes: [q30.length, qp30.length], q2o: [q2o, q2op], openVal, openN: openQ.length, wonN: wonWin.length, revWin, byMedium, paidQual30: qual(c30.filter(l => l.medium === 'Paid')).length, paidLeads30: c30.filter(l => l.medium === 'Paid').length };
@@ -183,11 +183,11 @@ export function parseProspect(r) {
     contacted: called || mailed || meeting || !['', 'new'].includes(stage) };
 }
 export function buildProspects(data, ctx) {
-  const { today } = ctx, F = new Findings('out'), diag = {};
+  const { today } = ctx, end = ctx.end ?? today, F = new Findings('out'), diag = {};
   const P = dedupe(rowsOf(data, 'prospects'), r => r.id).map(parseProspect);
   diag.prospects = P.length; diag.prospectsBadDate = P.filter(p => p.cap == null).length;
   const valid = P.filter(p => p.cap != null && p.cap <= today + 1);
-  const { cur: c30, prev: p30 } = split(valid, p => p.cap, today, CFG.win);
+  const { cur: c30, prev: p30 } = split(valid, p => p.cap, end, CFG.win);
   const old = valid.filter(p => today - p.cap >= CFG.prospectUncontactedDays);
   const uncontacted = old.filter(p => !p.contacted).sort((a, b) => b.cap - a.cap);
   const fresh = valid.filter(p => !p.contacted && today - p.cap < CFG.prospectUncontactedDays).sort((a, b) => b.cap - a.cap);

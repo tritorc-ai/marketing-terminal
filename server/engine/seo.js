@@ -7,10 +7,10 @@ const lastBy = (rows, keyf, dayf) => { const m = new Map(); for (const r of rows
 const EXPECTED_CTR = { 1: 0.28, 2: 0.15, 3: 0.10, 4: 0.07, 5: 0.05, 6: 0.04 };
 
 export function buildSeo(data, ctx) {
-  const { today } = ctx, F = new Findings('seo'), diag = {};
+  const { today } = ctx, end = ctx.end ?? today, F = new Findings('seo'), diag = {};
   const W = CFG.seoWin;
-  const gsc = lastBy(rowsOf(data, 'gsc_daily'), r => dayOf(r.date), r => dayOf(r.fetchedAt)).filter(r => dayOf(r.date) != null && dayOf(r.date) <= today);
-  const ga4 = lastBy(rowsOf(data, 'ga4_daily'), r => dayOf(r.date), r => dayOf(r.fetchedAt)).filter(r => dayOf(r.date) != null && dayOf(r.date) <= today);
+  const gsc = lastBy(rowsOf(data, 'gsc_daily'), r => dayOf(r.date), r => dayOf(r.fetchedAt)).filter(r => dayOf(r.date) != null && dayOf(r.date) <= end);
+  const ga4 = lastBy(rowsOf(data, 'ga4_daily'), r => dayOf(r.date), r => dayOf(r.fetchedAt)).filter(r => dayOf(r.date) != null && dayOf(r.date) <= end);
   diag.gscDays = gsc.length; diag.ga4Days = ga4.length;
   const gEnd = gsc.length ? Math.max(...gsc.map(r => dayOf(r.date))) : null; // anchor on the data's own last day (Search Console lags)
   const aEnd = ga4.length ? Math.max(...ga4.map(r => dayOf(r.date))) : null;
@@ -21,7 +21,7 @@ export function buildSeo(data, ctx) {
   let oc = 0, op = 0;
   if (aEnd != null) { const s = split(ga4, r => dayOf(r.date), aEnd, W); oc = orgSessions(s.cur); op = orgSessions(s.prev); }
   const leads = (ctx.leads || []).filter(l => l.medium === 'Organic');
-  const ol = split(leads, l => l.day, today, W);
+  const ol = split(leads, l => l.day, end, W);
 
   // ---- queries (latest snapshot) ----
   const qrows = rowsOf(data, 'queries'); let qe = null;

@@ -1,6 +1,6 @@
 // Website enquiries engine. Rows come from the public site's lead API (already stripped of personal data and test entries by websource.js).
 // Product or service and region are read from landing_path. Paid = a Google Ads campaign id or click id. Pure functions, no I/O.
-import { CFG } from '../config.js';
+import { CFG, periodText } from '../config.js';
 import { Findings, makeTab } from './findings.js';
 import { dedupe } from './crm.js';
 import { dayOf, dayKey, num, norm, truthy, esc, int, pct, pl, delta, pchg, median, ratio, sCount, inWin, split, groupBy, rowsOf } from '../util.js';
@@ -29,12 +29,12 @@ export function parseWeb(r) {
 }
 
 export function buildWeb(data, ctx) {
-  const { today } = ctx, F = new Findings('web'), diag = {}, W = CFG.win;
+  const { today } = ctx, E = ctx.end ?? today, F = new Findings('web'), diag = {}, W = CFG.win;
   const raw = dedupe(rowsOf(data, 'leads').filter(r => r.is_test !== true), r => r.id);
   const all = raw.map(parseWeb);
   diag.webRows = all.length; diag.webBadDate = all.filter(l => l.day == null).length; diag.webFuture = all.filter(l => l.day != null && l.day > today + 1).length;
   const valid = all.filter(l => l.day != null && l.day <= today + 1);
-  const { cur, prev } = split(valid, l => l.day, today, W);
+  const { cur, prev } = split(valid, l => l.day, E, W);
   const paidC = cur.filter(l => l.paid), paidP = prev.filter(l => l.paid);
   const handled = l => l.status !== 'new' || l.replied;
   const last = valid.length ? Math.max(...valid.map(l => l.day)) : null;
@@ -73,8 +73,8 @@ export function buildWeb(data, ctx) {
   }
   if (prev.length >= CFG.minBase) {
     const ch = pchg(cur.length, prev.length, CFG.minBase);
-    if (ch != null && ch <= -0.25) F.wrong('volume', `Website enquiries down ${(Math.abs(ch) * 100).toFixed(0)}% (${int(cur.length)} vs ${int(prev.length)} in the 30 days before)`, 5 + Math.min(3, Math.abs(ch) * 4));
-    else if (ch != null && ch >= 0.2) F.right('volume', `Website enquiries up ${(ch * 100).toFixed(0)}% (${int(cur.length)} vs ${int(prev.length)} in the 30 days before)`, 5 + Math.min(2, ch * 2));
+    if (ch != null && ch <= -0.25) F.wrong('volume', `Website enquiries down ${(Math.abs(ch) * 100).toFixed(0)}% (${int(cur.length)} vs ${int(prev.length)} in the ${W} days before)`, 5 + Math.min(3, Math.abs(ch) * 4));
+    else if (ch != null && ch >= 0.2) F.right('volume', `Website enquiries up ${(ch * 100).toFixed(0)}% (${int(cur.length)} vs ${int(prev.length)} in the ${W} days before)`, 5 + Math.min(2, ch * 2));
   }
   if (paidP.length >= CFG.minBase) {
     const ch = pchg(paidC.length, paidP.length, CFG.minBase);
@@ -86,11 +86,11 @@ export function buildWeb(data, ctx) {
     else if (medH <= 24) F.right('fast', `First replies recorded in the dashboard take a median ${medH.toFixed(0)} hours`, 4);
   }
   if (topItem && topItem.n >= 5) {
-    const lst = { t: `Website enquiries by product or service (last ${W} days)`, why: 'Read from the page the form was sent from.', c: ['Product or service', 'Enquiries', 'From Google Ads', 'Waiting for reply'], r: byItem.map(x => [esc(x.k), x.n, x.paid, x.wait]) };
+    const lst = { t: `Website enquiries by product or service (${periodText()})`, why: 'Read from the page the form was sent from.', c: ['Product or service', 'Enquiries', 'From Google Ads', 'Waiting for reply'], r: byItem.map(x => [esc(x.k), x.n, x.paid, x.wait]) };
     F.right('topitem', `${esc(topItem.k)} drives the most website enquiries: ${int(topItem.n)} in ${W} days (${pct(ratio(topItem.n, cur.length), 0)})`, 4, lst);
   }
   if (diag.webBadDate) F.wrong('dates', `${pl(diag.webBadDate, 'website enquiry', 'website enquiries')} have no valid date and are left out of the counts`, 3);
 
-  const t = { title: `Enquiries by region (last ${W} days)`, c: ['Region', 'Enquiries', 'From Google Ads', 'Organic or untracked', 'Waiting for reply'], r: byRegion.map(x => [esc(x.k), int(x.n), int(x.paid), int(x.n - x.paid), int(x.wait)]) };
+  const t = { title: `Enquiries by region (${periodText()})`, c: ['Region', 'Enquiries', 'From Google Ads', 'Organic or untracked', 'Waiting for reply'], r: byRegion.map(x => [esc(x.k), int(x.n), int(x.paid), int(x.n - x.paid), int(x.wait)]) };
   return { tab: makeTab(F, { n: 'Website enquiries', d: `Enquiries from the public website form. Test entries are excluded and personal details are not kept. Latest enquiry ${dayKey(last) || 'n/a'}.`, k, t }), F, diag, summary: { enq: [cur.length, prev.length], paid: paidC.length, waiting: waiting.length } };
 }

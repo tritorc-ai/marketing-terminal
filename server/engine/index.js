@@ -1,6 +1,6 @@
 // Assembles every tab, the Command Center rankings and the record lists from the three data sources.
-import { DAY, dayOf, num, norm, esc, int, inr, pct, delta, ratio, rowsOf } from '../util.js';
-import { CFG } from '../config.js';
+import { DAY, dayKey, dayOf, num, norm, esc, int, inr, pct, delta, ratio, rowsOf } from '../util.js';
+import { CFG, periodText } from '../config.js';
 import { Findings, makeTab, rankAcross } from './findings.js';
 import { buildLeads, buildProspects, buildEvents } from './crm.js';
 import { buildSeo, buildTech } from './seo.js';
@@ -27,12 +27,27 @@ export function fxFrom(crm) {
 const unavailable = (n, why) => ({ n, d: why, st: 'w', k: [['Data source', 'Unavailable', '', 0]], t: { title: '', c: [], r: [] }, r: [], w: [[esc(why), null]], a: [] });
 const notConnected = (n, d, need) => ({ n, d, st: 'g', k: [['Status', 'Not connected', '', 0]], t: { title: 'What to connect', c: ['Need', 'Suggested source'], r: need }, r: [], w: [['No data source is connected for this section yet.', null]], a: [] });
 
-export function buildAll({ crm, seo, soc, web }, { now = new Date(), sourceStatus = {} } = {}) {
+/**
+ * range (optional): { days, end, isDefault }. days = length of the period, end = last day (UTC day number, never after today).
+ * The windowed rules read CFG.win / CFG.seoWin, so they are set for this one synchronous call and always restored.
+ * The default view (30 days to today) changes nothing.
+ */
+export function buildAll(sources, opts = {}) {
+  const { range = null, now = new Date() } = opts, today = Math.floor(now.getTime() / DAY);
+  if (!range || range.isDefault) return buildCore(sources, { ...opts, end: today });
+  const end = Math.min(Number.isFinite(range.end) ? range.end : today, today), days = Math.max(1, Math.min(731, Math.floor(range.days) || CFG.win));
+  const saved = { win: CFG.win, seoWin: CFG.seoWin, rangeText: CFG.rangeText };
+  CFG.win = days; CFG.seoWin = days; CFG.rangeText = end < today ? `${dayKey(end - days + 1)} to ${dayKey(end)}` : '';
+  try { return buildCore(sources, { ...opts, end }); }
+  finally { Object.assign(CFG, saved); }
+}
+
+function buildCore({ crm, seo, soc, web }, { now = new Date(), sourceStatus = {}, end: endDay } = {}) {
   const today = Math.floor(now.getTime() / DAY);
   const diag = { errors: [] };
   const run = (name, fn) => { try { return fn(); } catch (e) { diag.errors.push(`${name}: ${e.message}`); return null; } };
   const fx = fxFrom(crm); diag.fx = Object.keys(fx);
-  const ctx = { today, fx, leads: [], crm: null, crmEmails: rowsOf(crm, 'brevoEmails') };
+  const ctx = { today, end: endDay ?? today, fx, leads: [], crm: null, crmEmails: rowsOf(crm, 'brevoEmails') };
   const tabs = {}, lists = {}, all = [];
   const take = (res, id) => { if (!res) return; tabs[id] = res.tab; Object.assign(lists, res.F.lists); all.push(...res.F.items); Object.assign(diag, res.diag || {}); };
 
@@ -64,7 +79,7 @@ export function buildAll({ crm, seo, soc, web }, { now = new Date(), sourceStatu
   const paidCPQL = ls && spend > 0 && ls.paidQual30 >= 5 ? spend / ls.paidQual30 : null; // under 5 qualified leads the ratio is not meaningful
   const dash = ['–', '', 1];
   const k = [
-    [`Leads (last ${CFG.win} days)`, ...(ls ? [int(ls.leads[0]), ...delta(ls.leads[0], ls.leads[1], { minBase: CFG.minBase })] : dash)],
+    [`Leads (${periodText()})`, ...(ls ? [int(ls.leads[0]), ...delta(ls.leads[0], ls.leads[1], { minBase: CFG.minBase })] : dash)],
     ['Qualified leads (A or B)', ...(ls ? [int(ls.qualified[0]), ...delta(ls.qualified[0], ls.qualified[1], { minBase: CFG.minBase })] : dash)],
     ['Paid cost per qualified lead', paidCPQL == null ? '–' : inr(paidCPQL), ls ? `${int(ls.paidQual30)} qualified of ${int(ls.paidLeads30)} paid leads${spend != null ? ' · ' + inr(spend) + ' spend' : ''}` : '', 1],
     ['Quotes sent', ...(ls ? [int(ls.quotes[0]), ...delta(ls.quotes[0], ls.quotes[1], { minBase: CFG.minBase })] : dash)],
@@ -72,7 +87,7 @@ export function buildAll({ crm, seo, soc, web }, { now = new Date(), sourceStatu
     ['Open quotes (pipeline)', ...(ls ? [inr(ls.openVal), `${int(ls.openN)} quotes`, 1] : dash)],
   ];
   const chRows = ls ? ['Organic', 'Paid', 'Outreach / ABM', 'Email', 'Events', 'Other', 'Unknown'].map(c => { const m = ls.byMedium[c] ?? { leads: 0, qual: 0, revWon: 0 }; return [c, int(m.leads), int(m.qual), c === 'Paid' && spend != null ? inr(spend) : '–', inr(m.revWon)]; }) : [];
-  const t = { title: `Channel contribution (leads and qualified: last ${CFG.win} days; revenue won: last 12 months)`, c: ['Channel', 'Leads', 'Qualified', 'Spend', 'Revenue won'], r: chRows };
+  const t = { title: `Channel contribution (leads and qualified: ${periodText()}; revenue won: last 12 months)`, c: ['Channel', 'Leads', 'Qualified', 'Spend', 'Revenue won'], r: chRows };
   const label = it => `${it.text} <i>(${NAMES[it.tab] ?? 'Marketing Terminal'})</i>`;
   const cmd = makeTab(F, { n: 'Marketing Terminal', d: 'Everything at a glance: results, problems and the next best actions, ranked across all areas.', k, t });
   // Revenue-linked areas outrank housekeeping when scores tie. The weights only affect ORDER on this page; each item keeps its own score.

@@ -1,5 +1,5 @@
 // Social engine (posts, followers, targets, website visits from social) and Email engine (Brevo campaigns).
-import { CFG } from '../config.js';
+import { CFG, periodText } from '../config.js';
 import { Findings, makeTab } from './findings.js';
 import { dayOf, dayKey, num, n0, norm, esc, int, pct, dec, delta, pchg, ratio, sCount, inWin, split, groupBy, rowsOf, sum, median } from '../util.js';
 
@@ -18,11 +18,11 @@ export function socialPlatform(src, medium) {
 const eng = p => n0(p.likes) + n0(p.comments) + n0(p.shares) + n0(p.saves);
 
 export function buildSocial(data, ctx) {
-  const { today } = ctx, F = new Findings('soc'), diag = {}, W = CFG.win;
+  const { today } = ctx, E = ctx.end ?? today, F = new Findings('soc'), diag = {}, W = CFG.win;
   const seen = new Map(); for (const p of rowsOf(data, 'posts')) seen.set(p.id ?? `${p.platform}|${p.url}|${p.publishedAt}`, p);
   const posts = [...seen.values()].map(p => ({ raw: p, day: dayOf(p.publishedAt), platform: String(p.platform || 'Unknown'), e: eng(p), format: String(p.format || 'Unknown'), account: p.accountId })).filter(p => p.day != null && p.day <= today);
   diag.posts = posts.length;
-  const { cur, prev } = split(posts, p => p.day, today, W);
+  const { cur, prev } = split(posts, p => p.day, E, W);
   const targets = Object.fromEntries(rowsOf(data, 'targets').map(t => [t.metric, num(t.monthly)]));
   const lastPost = posts.length ? Math.max(...posts.map(p => p.day)) : null, gap = lastPost == null ? null : today - lastPost;
   const eCur = sum(cur, 'e'), ePrev = sum(prev, 'e');
@@ -30,7 +30,7 @@ export function buildSocial(data, ctx) {
   const latestF = new Map(); for (const f of rowsOf(data, 'followers')) { const d = dayOf(f.date) ?? -1, o = latestF.get(f.accountId); if (!o || d >= o.d) latestF.set(f.accountId, { d, n: num(f.followers) ?? 0 }); }
   const followers = [...latestF.values()].reduce((t, x) => t + x.n, 0);
   // website visits from social
-  const web = rowsOf(data, 'website_daily').map(r => ({ day: dayOf(r.date), platform: socialPlatform(r.source, r.medium), sessions: n0(r.sessions), keyEvents: n0(r.keyEvents) })).filter(r => r.day != null && r.day <= today);
+  const web = rowsOf(data, 'website_daily').map(r => ({ day: dayOf(r.date), platform: socialPlatform(r.source, r.medium), sessions: n0(r.sessions), keyEvents: n0(r.keyEvents) })).filter(r => r.day != null && r.day <= E);
   const wEnd = web.length ? Math.max(...web.map(r => r.day)) : null;
   const ws = wEnd == null ? { cur: [], prev: [] } : split(web, r => r.day, wEnd, W);
   const sCur = sum(ws.cur, 'sessions'), sPrev = sum(ws.prev, 'sessions');
@@ -68,18 +68,18 @@ export function buildSocial(data, ctx) {
 
   const byPlat = [...groupBy(cur, p => p.platform).entries()].map(([name, a]) => ({ name, n: a.length, e: sum(a, 'e') }));
   const webBy = [...groupBy(ws.cur, r => r.platform).entries()].map(([name, a]) => ({ name, s: sum(a, 'sessions'), ke: sum(a, 'keyEvents') })).sort((x, y) => y.s - x.s);
-  const t = { title: `Website visits from social, by source (last ${W} days)`, c: ['Platform', 'Sessions', 'Key events', 'Posts published'], r: webBy.map(w => [esc(w.name), int(w.s), int(w.ke), int(byPlat.find(p => p.name === w.name)?.n ?? 0)]) };
+  const t = { title: `Website visits from social, by source (${periodText()})`, c: ['Platform', 'Sessions', 'Key events', 'Posts published'], r: webBy.map(w => [esc(w.name), int(w.s), int(w.ke), int(byPlat.find(p => p.name === w.name)?.n ?? 0)]) };
   return { tab: makeTab(F, { n: 'Social media', d: 'Reach and engagement, tied back to website visits. Source names (fb, l.facebook.com, ig…) are merged per platform.', k, t }), F, diag };
 }
 
 // ------------------------------------------------------------------ email (Brevo)
 export function buildEmail(data, ctx) {
-  const { today } = ctx, F = new Findings('eml'), diag = {}, W = CFG.win;
+  const { today } = ctx, E = ctx.end ?? today, F = new Findings('eml'), diag = {}, W = CFG.win;
   const seen = new Map(); for (const c of rowsOf(data, 'brevo_campaigns')) seen.set(c.id ?? c.name, c);
   const all = [...seen.values()].map(c => ({ raw: c, day: dayOf(c.date), name: String(c.name || c.subject || c.id), subject: String(c.subject || ''), status: norm(c.status), sent: n0(c.sent), del: n0(c.delivered), opens: n0(c.opens), clickers: n0(c.clickers), hb: n0(c.hardBounces), sb: n0(c.softBounces), un: n0(c.unsubscribes), compl: n0(c.complaints) })).filter(c => c.day != null && c.day <= today);
   const sent = all.filter(c => c.status === 'sent' && c.sent > 0);
   const rejected = all.filter(c => c.status === 'rejected' && inWin(c.day, today, 90));
-  const { cur, prev } = split(sent, c => c.day, today, W);
+  const { cur, prev } = split(sent, c => c.day, E, W);
   const agg = rows => { const s = sum(rows, 'sent'), d = sum(rows, 'del'); return { n: rows.length, sent: s, del: d, dr: ratio(d, s), or: ratio(sum(rows, 'opens'), d), cr: ratio(sum(rows, 'clickers'), d), hbr: ratio(sum(rows, 'hb'), s), ur: ratio(sum(rows, 'un'), d) }; };
   const a = agg(cur), b = agg(prev);
   diag.emailCampaigns = all.length;

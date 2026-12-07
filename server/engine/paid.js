@@ -1,5 +1,5 @@
 // Paid ads engine. Rows come from the SEO backend's paid_rows (Google, Meta, LinkedIn). Mixed currencies are converted to INR.
-import { CFG } from '../config.js';
+import { CFG, periodText } from '../config.js';
 import { Findings, makeTab } from './findings.js';
 import { dayOf, dayKey, num, n0, norm, esc, int, inr, pct, dec, delta, pchg, ratio, sValue, sCount, inWin, split, groupBy, rowsOf, sum } from '../util.js';
 
@@ -19,10 +19,10 @@ export function parsePaid(r, fx) {
 }
 
 export function buildPaid(data, ctx) {
-  const { today, fx } = ctx, F = new Findings('ads'), diag = {}, W = CFG.win;
+  const { today, fx } = ctx, E = ctx.end ?? today, F = new Findings('ads'), diag = {}, W = CFG.win;
   // de-duplicate on platform+campaign id+date, latest fetch wins
   const m = new Map(); for (const r of rowsOf(data, 'paid_rows')) { const p = parsePaid(r, fx); const o = m.get(p.key); if (!o || p.fetched >= o.fetched) m.set(p.key, p); }
-  const all = [...m.values()].filter(p => p.day != null && p.day <= today);
+  const all = [...m.values()].filter(p => p.day != null && p.day <= E);
   diag.paidRows = all.length; diag.paidUnconverted = all.filter(p => p.unconverted).length;
   const end = all.length ? Math.max(...all.map(p => p.day)) : null;
   const { cur, prev } = end == null ? { cur: [], prev: [] } : split(all, p => p.day, end, W);
@@ -57,6 +57,6 @@ export function buildPaid(data, ctx) {
   if (diag.paidUnconverted) F.wrong('fx', `${diag.paidUnconverted} ad rows use a currency with no exchange rate and are left out of spend`, 3);
 
   const byP = [...groupBy(cur, p => p.platform).entries()].map(([name, rows]) => ({ name, ...agg(rows) })).sort((x, y) => y.spend - x.spend);
-  const t = { title: `By platform (last ${W} days, in INR)`, c: ['Platform', 'Spend', 'Clicks', 'CTR', 'Conversions', 'Cost per conversion'], r: byP.map(p => [esc(p.name), inr(p.spend), int(p.clicks), p.ctr == null ? '–' : pct(p.ctr, 2), int(p.conv), p.cpa == null ? '–' : inr(p.cpa)]) };
+  const t = { title: `By platform (${periodText()}, in INR)`, c: ['Platform', 'Spend', 'Clicks', 'CTR', 'Conversions', 'Cost per conversion'], r: byP.map(p => [esc(p.name), inr(p.spend), int(p.clicks), p.ctr == null ? '–' : pct(p.ctr, 2), int(p.conv), p.cpa == null ? '–' : inr(p.cpa)]) };
   return { tab: makeTab(F, { n: 'Google Ads and paid', d: `Google, Meta and LinkedIn ads in rupees (AED etc. converted). Latest data ${dayKey(end) || 'n/a'}.`, k, t }), F, diag, summary: { spend: [a.spend, b.spend], spendNow: a.spend } };
 }

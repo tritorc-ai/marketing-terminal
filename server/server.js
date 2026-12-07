@@ -8,6 +8,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { Source } from './sources.js';
 import { WebSource } from './websource.js';
 import { buildAll } from './engine/index.js';
+import { parseRange, dayStr, DAYMS } from './range.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -30,11 +31,25 @@ for (const [id, label, u, k] of defs) {
   sources[id] = id === 'web' ? new WebSource({ id, label, url: env[u], key: env[k], cacheDir }) : new Source({ id, label, url: env[u], key: env[k], cacheDir, keep: new Set(KEEP[id]) });
 }
 
-let state = null, building = false, lastManual = 0;
+let state = null, building = false, lastManual = 0, curData = null, curStatus = null;
+const viewCache = new Map(); // period key -> built state; cleared whenever data changes
+const todayN = () => Math.floor(Date.now() / DAYMS);
+/** The state for one period. The default (30 days) is `state`; others are built on first request and cached. */
+function viewFor(r) {
+  if (r.isDefault) return state;
+  let v = viewCache.get(r.key);
+  if (!v) {
+    v = buildAll(curData, { sourceStatus: curStatus, range: { days: r.days, end: r.end, isDefault: false } });
+    v.range = { key: r.key, label: r.label, from: dayStr(r.from), to: dayStr(r.to), days: r.days, custom: r.custom };
+    viewCache.set(r.key, v); if (viewCache.size > 12) viewCache.delete(viewCache.keys().next().value);
+  }
+  return v;
+}
 function rebuild() {
   const data = Object.fromEntries(defs.map(([id]) => [id, sources[id]?.data ?? null]));
   const status = Object.fromEntries(defs.map(([id]) => [id, sources[id]?.status() ?? { ok: false, stale: false, rows: 0, err: 'not configured' }]));
-  try { state = buildAll(data, { sourceStatus: status }); }
+  curData = data; curStatus = status; viewCache.clear();
+  try { state = buildAll(data, { sourceStatus: status }); const d = parseRange(new URLSearchParams(), todayN()); state.range = { key: d.key, label: d.label, from: dayStr(d.from), to: dayStr(d.to), days: d.days, custom: false }; }
   catch (e) { console.error('engine failure:', e.message); if (!state) state = { generatedAt: new Date().toISOString(), order: [], tabs: {}, lists: {}, listCounts: {}, sources: status, diag: { errors: [e.message] } }; else state.diag = { ...state.diag, errors: [...(state.diag?.errors ?? []), e.message] }; }
 }
 async function refreshAll() {
@@ -57,9 +72,11 @@ http.createServer(async (req, res) => {
     if (!p.startsWith('/api/')) return json(res, 404, { error: 'not found' });
     if (p === '/api/health') return json(res, 200, { ok: true, generatedAt: state?.generatedAt ?? null }, cors);
     if (!authed(req)) return json(res, 401, { error: 'access token required' }, cors);
-    if (req.method === 'GET' && p === '/api/state') { if (!state) return json(res, 503, { error: 'still loading, retry in a few seconds' }, cors); const { lists, ...rest } = state; return json(res, 200, rest, cors); }
-    if (req.method === 'GET' && p.startsWith('/api/lists/')) { const l = state?.lists?.[decodeURIComponent(p.slice(11))]; return l ? json(res, 200, l, cors) : json(res, 404, { error: 'unknown list' }, cors); }
-    if (req.method === 'POST' && p === '/api/refresh') { if (Date.now() - lastManual < 30_000) return json(res, 429, { error: 'refreshed moments ago, wait 30 seconds' }, cors); lastManual = Date.now(); await refreshAll(); const { lists, ...rest } = state; return json(res, 200, rest, cors); }
+    const rng = parseRange(url.searchParams, todayN());
+    if (rng.error && (p === '/api/state' || p === '/api/refresh' || p.startsWith('/api/lists/'))) return json(res, 400, { error: rng.error }, cors);
+    if (req.method === 'GET' && p === '/api/state') { if (!state) return json(res, 503, { error: 'still loading, retry in a few seconds' }, cors); const { lists, ...rest } = viewFor(rng); return json(res, 200, rest, cors); }
+    if (req.method === 'GET' && p.startsWith('/api/lists/')) { const l = (state ? viewFor(rng) : null)?.lists?.[decodeURIComponent(p.slice(11))]; return l ? json(res, 200, l, cors) : json(res, 404, { error: 'unknown list' }, cors); }
+    if (req.method === 'POST' && p === '/api/refresh') { if (Date.now() - lastManual < 30_000) return json(res, 429, { error: 'refreshed moments ago, wait 30 seconds' }, cors); lastManual = Date.now(); await refreshAll(); const { lists, ...rest } = viewFor(rng); return json(res, 200, rest, cors); }
     return json(res, 404, { error: 'not found' }, cors);
   } catch (e) { console.error('request error:', e.message); json(res, 500, { error: 'server error' }); }
 }).listen(PORT, HOST, async () => {

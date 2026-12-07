@@ -30,5 +30,9 @@ export const CFG = {
   hardBounceWarn: 0.02, deliveryWarn: 0.95, unsubWarn: 0.005, openRateLow: 0.10,
   minCampaignSent: 500,
   postGapWarnDays: 7,
+  rangeText: '',           // set only for a custom date range ending in the past, e.g. '2026-11-01 to 2026-11-20'
   lcpGood: 2.5, inpGood: 200, clsGood: 0.1,
 };
+
+/** Text for the selected period in titles: 'last 30 days', or the dates for a custom range. */
+export const periodText = () => CFG.rangeText || `last ${CFG.win} days`;
