@@ -4,17 +4,19 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { timingSafeEqual } from 'node:crypto';
 import { Source } from './sources.js';
 import { WebSource } from './websource.js';
 import { buildAll } from './engine/index.js';
 import { parseRange, dayStr, DAYMS } from './range.js';
+import { Auth } from './auth.js';
+import { handleAuth, requireLogin } from './auth-routes.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const env = process.env;
 const PORT = Number(env.PORT) || 8787, HOST = env.HOST || '127.0.0.1';
 const REFRESH_MS = Math.max(1, Number(env.REFRESH_MINUTES) || 10) * 60_000;
-const TOKEN = env.ACCESS_TOKEN || '', ORIGIN = env.ALLOWED_ORIGIN || '';
+const dataDir = env.DATA_DIR || path.join(here, 'data');
+const auth = new Auth(dataDir);
 const HTML = path.resolve(here, '..', 'marketing-terminal.html');
 const cacheDir = path.join(here, '.cache');
 
@@ -61,17 +63,19 @@ async function refreshAll() {
 }
 
 const json = (res, code, body, extra = {}) => { const b = JSON.stringify(body); res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...extra }); res.end(b); };
-const authed = req => { if (!TOKEN) return true; const t = String(req.headers['x-terminal-token'] ?? ''); const a = Buffer.from(t), b = Buffer.from(TOKEN); return a.length === b.length && timingSafeEqual(a, b); };
+const SEC = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-resource-policy': 'same-origin', 'permissions-policy': 'camera=(), microphone=(), geolocation=()', 'content-security-policy': "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" };
 
 http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x'); const p = url.pathname;
-    const cors = ORIGIN ? { 'access-control-allow-origin': ORIGIN, 'access-control-allow-headers': 'x-terminal-token', vary: 'Origin' } : {};
-    if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
-    if (req.method === 'GET' && (p === '/' || p === '/index.html')) { const h = await fs.readFile(HTML); res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' }); return res.end(h); }
+    const cors = {};
+    for (const [k, v] of Object.entries(SEC)) res.setHeader(k, v);
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    if (req.method === 'GET' && (p === '/' || p === '/index.html')) { const h = await fs.readFile(HTML); res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); return res.end(h); }
     if (!p.startsWith('/api/')) return json(res, 404, { error: 'not found' });
     if (p === '/api/health') return json(res, 200, { ok: true, generatedAt: state?.generatedAt ?? null }, cors);
-    if (!authed(req)) return json(res, 401, { error: 'access token required' }, cors);
+    if (await handleAuth(auth, req, res, url, json)) return;
+    if (!requireLogin(auth, req, res, json)) return;
     const rng = parseRange(url.searchParams, todayN());
     if (rng.error && (p === '/api/state' || p === '/api/refresh' || p.startsWith('/api/lists/'))) return json(res, 400, { error: rng.error }, cors);
     if (req.method === 'GET' && p === '/api/state') { if (!state) return json(res, 503, { error: 'still loading, retry in a few seconds' }, cors); const { lists, ...rest } = viewFor(rng); return json(res, 200, rest, cors); }
@@ -80,7 +84,9 @@ http.createServer(async (req, res) => {
     return json(res, 404, { error: 'not found' }, cors);
   } catch (e) { console.error('request error:', e.message); json(res, 500, { error: 'server error' }); }
 }).listen(PORT, HOST, async () => {
-  console.log(`Marketing Terminal on http://${HOST}:${PORT}  (refresh every ${REFRESH_MS / 60000} min${TOKEN ? ', access token required' : ''})`);
+  console.log(`Marketing Terminal on http://${HOST}:${PORT}  (refresh every ${REFRESH_MS / 60000} min, sign-in required)`);
+  const first = await auth.bootstrap(env.ADMIN_USERNAME || 'admin');
+  if (first) console.log(`First start: admin account created. Its temporary password is in ${first} (delete the file after the first login).`);
   await Promise.all(Object.values(sources).map(s => s.loadCache()));
   rebuild();                       // instantly serve the last good copy if there is one
   await refreshAll();              // then get fresh data

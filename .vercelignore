@@ -3,3 +3,4 @@ server
 .env.txt
 start.ps1
 marketing-terminal.sample-template.html
+server/data/

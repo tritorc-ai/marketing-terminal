@@ -25,5 +25,5 @@ services:
         value: https://awrpmqzwtp.ap-south-1.awsapprunner.com/api/marketing/leads
       - key: WEB_KEY
         sync: false
-      - key: ACCESS_TOKEN      # required: without it anyone with the link can read your leads
-        generateValue: true
+      # Sign-in: users live in server/data (set DATA_DIR to a persistent disk). Render's free plan has no persistent disk,
+      # so accounts would be lost on every restart. Host this on a server with a disk (see README) instead.
